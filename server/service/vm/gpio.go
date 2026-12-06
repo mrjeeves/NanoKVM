@@ -56,7 +56,7 @@ func (s *Service) GetGpio(c *gin.Context) {
 
 	conf := config.GetInstance().Hardware
 
-	pwr, err := readGpio(conf.GPIOPowerLED)
+	pwr, err := conf.ReadHostPower()
 	if err != nil {
 		rsp.ErrRsp(c, -2, fmt.Sprintf("failed to read power led: %s", err))
 		return

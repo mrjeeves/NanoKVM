@@ -286,6 +286,8 @@ func (b *Bridge) handleKvm(network, from string, kc *KvmControl) {
 		go b.applyMeshAdd(kc.NetworkID)
 	case KvmControlKindMeshRemove:
 		go b.applyMeshRemove(kc.NetworkID)
+	case KvmControlKindRequestHostPower:
+		b.sendPresenceTo(network, from, b.hostPowerSnapshot())
 	default:
 		// unknown — ignore.
 	}

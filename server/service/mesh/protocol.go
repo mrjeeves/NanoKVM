@@ -38,8 +38,9 @@ const (
 
 	CapTagAllMyStuff = "allmystuff"
 
-	FeatureKVM   = "kvm"
-	FeatureSites = "sites"
+	FeatureKVM          = "kvm"
+	FeatureSites        = "sites"
+	FeatureKvmHostPower = "kvm_host_power"
 )
 
 // SiteChunkBytes is the max raw bytes per SiteEvent Data frame before base64 —
@@ -90,6 +91,13 @@ type KvmAdvert struct {
 	JoiningMesh  string              `json:"joining_mesh,omitempty"`
 	Meshes       []string            `json:"meshes,omitempty"`
 	VirtualMedia *VirtualMediaAdvert `json:"virtual_media,omitempty"`
+	HostPower    *KvmHostPower       `json:"host_power,omitempty"`
+}
+
+type KvmHostPower struct {
+	On       *bool             `json:"on"`
+	Revision uint64            `json:"revision"`
+	Signals  *HostPowerSignals `json:"signals,omitempty"`
 }
 
 type VirtualMediaAdvert struct {
@@ -377,11 +385,12 @@ func NewFleetDeparted() ControlMessage {
 type KvmControlKind string
 
 const (
-	KvmControlKindAttach     KvmControlKind = "attach"
-	KvmControlKindDetach     KvmControlKind = "detach"
-	KvmControlKindMeshAdd    KvmControlKind = "mesh_add"
-	KvmControlKindMeshRemove KvmControlKind = "mesh_remove"
-	KvmControlKindUnknown    KvmControlKind = "unknown"
+	KvmControlKindAttach           KvmControlKind = "attach"
+	KvmControlKindDetach           KvmControlKind = "detach"
+	KvmControlKindMeshAdd          KvmControlKind = "mesh_add"
+	KvmControlKindMeshRemove       KvmControlKind = "mesh_remove"
+	KvmControlKindRequestHostPower KvmControlKind = "request_host_power"
+	KvmControlKindUnknown          KvmControlKind = "unknown"
 )
 
 // KvmControl curates a KVM appliance: its attachment (Attach/Detach, with the
@@ -410,7 +419,7 @@ func (k *KvmControl) UnmarshalJSON(b []byte) error {
 	*k = KvmControl(r)
 	switch k.Kind {
 	case KvmControlKindAttach, KvmControlKindDetach,
-		KvmControlKindMeshAdd, KvmControlKindMeshRemove:
+		KvmControlKindMeshAdd, KvmControlKindMeshRemove, KvmControlKindRequestHostPower:
 	default:
 		k.Kind = KvmControlKindUnknown
 	}
