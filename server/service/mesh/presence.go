@@ -211,7 +211,7 @@ func buildProfile(nodeID string, conf *config.Config, dev deviceInfo, st *State,
 		Owner:        owner,
 		Claimable:    snap.Claimable,
 		Boot:         boot,
-		Features:     []string{FeatureKVM, FeatureSites},
+		Features:     []string{FeatureKVM, FeatureSites, FeatureKvmHostPower},
 		Sites: []SiteAdvert{{
 			ID:       id,
 			Label:    "KVM Web UI",

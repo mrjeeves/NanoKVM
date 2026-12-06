@@ -1,6 +1,6 @@
 package mesh
 
-// The bridge's one HTTP surface: GET /api/mesh/status, the read-only snapshot
+// GET /api/mesh/status is the read-only snapshot
 // behind the web UI's "Mesh" settings tab. Its headline field is JoiningMesh —
 // the per-device network a human joins from AllMyStuff to adopt the device —
 // which is exactly why it lives in the web UI (and on the OLED): nothing is
@@ -58,6 +58,18 @@ type MeshStatus struct {
 // instead of showing a broken tab.
 func RegisterRoutes(r *gin.Engine, bridge *Bridge) {
 	api := r.Group("/api/mesh").Use(middleware.CheckToken())
+	api.GET("/host-power", func(c *gin.Context) {
+		var rsp proto.Response
+		var power *KvmHostPower
+		if bridge != nil {
+			power = bridge.hostPowerSnapshot()
+		}
+		if power == nil {
+			signals := readHostPowerSignals()
+			power = &KvmHostPower{On: signals.powered(), Signals: &signals}
+		}
+		rsp.OkRspWithData(c, power)
+	})
 	api.GET("/status", func(c *gin.Context) {
 		var rsp proto.Response
 		if bridge == nil {

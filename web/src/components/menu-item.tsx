@@ -7,6 +7,8 @@ import { submenuOpenCountAtom } from '@/jotai/settings.ts';
 
 type MenuItemProps = {
   title: string;
+  tooltip?: ReactNode;
+  onTooltipOpen?: () => void;
   icon: ReactNode;
   content: ReactNode;
   className?: string;
@@ -16,6 +18,8 @@ type MenuItemProps = {
 
 export const MenuItem = ({
   title,
+  tooltip,
+  onTooltipOpen,
   icon,
   content,
   className,
@@ -45,6 +49,7 @@ export const MenuItem = ({
       return;
     }
     setIsTooltipOpen(open);
+    if (open) onTooltipOpen?.();
   }
 
   return (
@@ -58,13 +63,22 @@ export const MenuItem = ({
       fresh={!!fresh}
     >
       <Tooltip
-        title={title}
+        title={tooltip ?? title}
+        trigger={tooltip ? ['hover', 'focus'] : 'hover'}
         mouseEnterDelay={0.6}
         placement="bottom"
         open={isTooltipOpen}
         onOpenChange={toggleTooltip}
       >
         <div
+          tabIndex={tooltip ? 0 : undefined}
+          role={tooltip ? "button" : undefined}
+          aria-label={tooltip ? title : undefined}
+          onKeyDown={tooltip ? (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            event.currentTarget.click();
+          } : undefined}
           className={
             className
               ? className

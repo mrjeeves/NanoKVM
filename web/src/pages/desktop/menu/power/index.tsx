@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Divider, Switch, Tooltip } from 'antd';
 import clsx from 'clsx';
 import { LoaderCircleIcon, PowerIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import * as api from '@/api/vm';
 import * as localstorage from '@/lib/localstorage.ts';
 import { MenuItem } from '@/components/menu-item.tsx';
+import { HostPowerInputs, useHostPower } from '@/components/host-power-inputs.tsx';
 
 import { PowerLong } from './power-long.tsx';
 import { PowerShort } from './power-short.tsx';
@@ -15,32 +15,18 @@ import { Reset } from './reset.tsx';
 export const Power = () => {
   const { t } = useTranslation();
 
-  const [isPowerOn, setIsPowerOn] = useState(false);
+  const { power, powered, refresh } = useHostPower();
   const [isLoading, setIsLoading] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(localstorage.getPowerConfirm);
+  const wasLoading = useRef(false);
 
   useEffect(() => {
-    getLed();
-    const interval = setInterval(getLed, 5000);
-
-    const powerConfirm = localstorage.getPowerConfirm();
-    setShowConfirm(powerConfirm);
-
-    return () => {
-      clearInterval(interval);
-    };
-  }, []);
-
-  async function getLed() {
-    try {
-      const rsp = await api.getGpio();
-      if (rsp.code === 0) {
-        setIsPowerOn(rsp.data.pwr);
-      }
-    } catch (err) {
-      console.log(err);
-    }
-  }
+    const completed = wasLoading.current && !isLoading;
+    wasLoading.current = isLoading;
+    if (!completed) return;
+    const timer = window.setTimeout(() => void refresh(), 2000);
+    return () => window.clearTimeout(timer);
+  }, [isLoading, refresh]);
 
   function updateShowConfirm(value: boolean) {
     setShowConfirm(value);
@@ -51,7 +37,7 @@ export const Power = () => {
     <div
       className={clsx(
         'h-[18px] w-[18px]',
-        isPowerOn ? 'text-green-600' : 'text-neutral-300 hover:text-white'
+        powered ? 'text-green-600' : 'text-neutral-300 hover:text-white'
       )}
     >
       {isLoading ? (
@@ -88,5 +74,13 @@ export const Power = () => {
     </div>
   );
 
-  return <MenuItem title={t('power.title')} icon={icon} content={content} />;
+  return (
+    <MenuItem
+      title={t('power.title')}
+      tooltip={<HostPowerInputs signals={power?.signals} />}
+      onTooltipOpen={() => void refresh()}
+      icon={icon}
+      content={content}
+    />
+  );
 };

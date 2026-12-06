@@ -67,6 +67,7 @@ type Bridge struct {
 	state *State
 	dev   deviceInfo
 	boot  uint64
+	power hostPowerMonitor // guarded by mu
 
 	// events is the events_subscribe connection (server-push stream).
 	events *Socket
@@ -339,6 +340,8 @@ func (b *Bridge) connectAndRun(stop <-chan struct{}) error {
 	// 5. Presence loop until the connection drops or we're told to stop.
 	ticker := time.NewTicker(presenceInterval)
 	defer ticker.Stop()
+	powerTicker := time.NewTicker(hostPowerSampleInterval)
+	defer powerTicker.Stop()
 
 	for {
 		select {
@@ -346,6 +349,10 @@ func (b *Bridge) connectAndRun(stop <-chan struct{}) error {
 			return nil
 		case <-dropped:
 			return nil
+		case <-powerTicker.C:
+			if b.sampleHostPower(time.Now()) {
+				b.publishHostPowerChange()
+			}
 		case <-ticker.C:
 			b.broadcastPresence()
 			// Keep the co-fleet authorization roster warm. Here (this
@@ -1587,21 +1594,35 @@ func (b *Bridge) greetPeer(network, peer string) {
 		return
 	}
 	b.greetedAt[peer] = time.Now()
+	b.mu.Unlock()
+	var power *KvmHostPower
+	if b.senderMayControl(peer) {
+		power = b.hostPowerSnapshot()
+	}
+	if b.sendPresenceTo(network, peer, power) {
+		log.Infof("mesh: greeted peer %s on %s", peer, network)
+	}
+}
+
+// sendPresenceTo sends the requested snapshot over the same authenticated
+// link. The caller authorizes any private power data before passing it here.
+func (b *Bridge) sendPresenceTo(network, peer string, power *KvmHostPower) bool {
+	b.mu.Lock()
 	ctl := b.ctl
 	running := b.running
 	b.mu.Unlock()
-	if !running || ctl == nil {
-		return
+	if !running || ctl == nil || network == "" || peer == "" {
+		return false
 	}
-	payload, err := b.presencePayload()
+	payload, err := b.presencePayload(power)
 	if err != nil {
-		return
+		return false
 	}
 	if err := ctl.ChannelSendTo(network, ChannelPresence, peer, json.RawMessage(payload)); err != nil {
-		log.Debugf("mesh: greet %s on %s: %s", peer, network, err)
-		return
+		log.Debugf("mesh: send presence to %s on %s: %s", peer, network, err)
+		return false
 	}
-	log.Infof("mesh: greeted peer %s on %s", peer, network)
+	return true
 }
 
 // presencePayload marshals the current NodeProfile, stamped with this send's
@@ -1611,8 +1632,9 @@ func (b *Bridge) greetPeer(network, peer string) {
 // rather than reading as decades of skew on every peer. Stamped here, per
 // send, never in buildProfile — a profile built once and sent twice must not
 // carry the first send's clock.
-func (b *Bridge) presencePayload() ([]byte, error) {
+func (b *Bridge) presencePayload(power *KvmHostPower) ([]byte, error) {
 	profile := b.currentProfile()
+	profile.Kvm.HostPower = power
 	if now := time.Now(); clockSane(now) {
 		profile.SentAt = uint64(now.UnixMilli())
 	}
@@ -1677,7 +1699,7 @@ func (b *Bridge) sendSiteFrame(network, peer string, frame SiteFrame) error {
 // broadcastPresence pushes the current NodeProfile on CHANNEL_PRESENCE to every
 // network we're on.
 func (b *Bridge) broadcastPresence() {
-	payload, err := b.presencePayload()
+	payload, err := b.presencePayload(nil)
 	if err != nil {
 		log.Warnf("mesh: marshal presence: %s", err)
 		return
@@ -1690,6 +1712,10 @@ func (b *Bridge) broadcastPresence() {
 	if !running || ctl == nil {
 		return
 	}
+	fleet := ""
+	if key := b.state.FleetKey(); key != "" {
+		fleet = DeriveFleetNetworkID(key)
+	}
 	for _, n := range nets {
 		// Never broadcast the KVM's graph profile on the CEC rooms: they are
 		// world-joinable, and a profile advert there is how support-area
@@ -1699,7 +1725,15 @@ func (b *Bridge) broadcastPresence() {
 		if n == CecHelpNetworkID || n == CecAskNetworkID {
 			continue
 		}
-		if err := ctl.ChannelSendAll(n, ChannelPresence, json.RawMessage(payload)); err != nil {
+		advert := payload
+		// The existing fleet presence heartbeat can carry the latest reading
+		// without issuing a separate power request or exposing it on other meshes.
+		if n == fleet && fleet != "" {
+			if private, err := b.presencePayload(b.hostPowerSnapshot()); err == nil {
+				advert = private
+			}
+		}
+		if err := ctl.ChannelSendAll(n, ChannelPresence, json.RawMessage(advert)); err != nil {
 			// Warn, not debug: a swallowed presence failure is the difference
 			// between "the KVM is invisible and nothing says why" and a log
 			// line naming it. channel_send_all rides the daemon's engine
