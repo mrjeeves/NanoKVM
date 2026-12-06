@@ -254,6 +254,15 @@ const en = {
     },
     power: {
       title: 'Power',
+      signals: {
+        title: 'Host power signals',
+        sensor: 'Sensor',
+        connected: 'Connected',
+        disconnected: 'Not connected',
+        error: 'Read error',
+        unavailable: 'Unavailable',
+        inactive: 'Inactive'
+      },
       showConfirm: 'Confirmation',
       showConfirmTip: 'Power operations require an extra confirmation',
       reset: 'Reset',
