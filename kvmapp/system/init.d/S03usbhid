@@ -26,7 +26,12 @@ start_usb_dev(){
         echo 0x1009 > idProduct
     fi
     mkdir strings/0x409
-    # echo '0' > strings/0x409/serialnumber
+    local serial=
+    if [ -r /etc/init.d/kvm-usb-identity ]; then
+        . /etc/init.d/kvm-usb-identity
+        serial=$(managed_kvm_serial)
+    fi
+    printf '%s\n' "${serial:-}" > strings/0x409/serialnumber
     echo 'sipeed' > strings/0x409/manufacturer
     echo 'NanoKVM' > strings/0x409/product
 

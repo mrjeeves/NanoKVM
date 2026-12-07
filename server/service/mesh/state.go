@@ -333,7 +333,16 @@ func (s *State) TryClaim(owner, ownerLabel string) bool {
 // SetAttachedTo binds the KVM to node (or clears it when node == ""; the label
 // clears with it). Returns whether anything changed.
 func (s *State) SetAttachedTo(node, label string) bool {
+	return s.setAttachedTo(node, label, "")
+}
+
+// Compare the old assignment while holding the same lock used to change it.
+func (s *State) setAttachedTo(node, label, previousHost string) bool {
 	s.mu.Lock()
+	if previousHost != "" && !canonicalEqual(s.data.AttachedTo, previousHost) {
+		s.mu.Unlock()
+		return false
+	}
 	if node == "" {
 		label = ""
 	}

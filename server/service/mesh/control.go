@@ -254,14 +254,24 @@ func (b *Bridge) handleKvm(network, from string, kc *KvmControl) {
 		return
 	}
 	switch kc.Kind {
-	case KvmControlKindAttach:
+	case KvmControlKindAttach, KvmControlKindReassign:
+		previousHost := ""
+		if kc.Kind == KvmControlKindReassign {
+			// A temporary support grant cannot authorize a move. The receiving
+			// computer can only move the appliance to itself.
+			if kc.PreviousHost == "" || !canonicalEqual(from, kc.Node) ||
+				!b.senderMayApproveSupport(from) || !b.senderMayApproveSupport(kc.PreviousHost) {
+				return
+			}
+			previousHost = kc.PreviousHost
+		}
 		// The target's label rides the command; an older sender omits it and
 		// we fall back to the label from the target's own presence advert.
 		label := kc.Label
 		if label == "" {
 			label = b.peerLabel(kc.Node)
 		}
-		if b.state.SetAttachedTo(kc.Node, label) {
+		if b.state.setAttachedTo(kc.Node, label, previousHost) {
 			for _, technician := range b.clearDelegatedTechs() {
 				b.evictTech(technician)
 			}

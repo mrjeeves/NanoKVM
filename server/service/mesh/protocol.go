@@ -86,6 +86,7 @@ type SiteAdvert struct {
 // (mirrors Rust's Option None / skip_serializing_if), Web/JoiningMesh likewise
 // when "", and Meshes when empty.
 type KvmAdvert struct {
+	USBID        string              `json:"usb_id,omitempty"`
 	AttachedTo   *string             `json:"attached_to,omitempty"`
 	Web          string              `json:"web,omitempty"`
 	JoiningMesh  string              `json:"joining_mesh,omitempty"`
@@ -386,6 +387,7 @@ type KvmControlKind string
 
 const (
 	KvmControlKindAttach           KvmControlKind = "attach"
+	KvmControlKindReassign         KvmControlKind = "reassign"
 	KvmControlKindDetach           KvmControlKind = "detach"
 	KvmControlKindMeshAdd          KvmControlKind = "mesh_add"
 	KvmControlKindMeshRemove       KvmControlKind = "mesh_remove"
@@ -399,8 +401,9 @@ const (
 // network id). It carries every field of every variant; only those for Kind
 // are meaningful.
 type KvmControl struct {
-	Kind KvmControlKind `json:"kind"`
-	Node string         `json:"node,omitempty"`
+	Kind         KvmControlKind `json:"kind"`
+	Node         string         `json:"node,omitempty"`
+	PreviousHost string         `json:"previous_host,omitempty"`
 	// Label is the attach target's display label at attach time (attach only;
 	// cosmetic, best-effort — empty from older senders).
 	Label string `json:"label,omitempty"`
@@ -418,7 +421,7 @@ func (k *KvmControl) UnmarshalJSON(b []byte) error {
 	}
 	*k = KvmControl(r)
 	switch k.Kind {
-	case KvmControlKindAttach, KvmControlKindDetach,
+	case KvmControlKindAttach, KvmControlKindDetach, KvmControlKindReassign,
 		KvmControlKindMeshAdd, KvmControlKindMeshRemove, KvmControlKindRequestHostPower:
 	default:
 		k.Kind = KvmControlKindUnknown

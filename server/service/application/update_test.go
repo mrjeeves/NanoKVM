@@ -305,6 +305,37 @@ func TestInstallBundleLeavesUnchangedDaemon(t *testing.T) {
 	}
 }
 
+func TestInstallInitScriptsPreservesHidOnlyMode(t *testing.T) {
+	bundle := t.TempDir()
+	target := t.TempDir()
+	orig := initScriptDirForTest
+	initScriptDirForTest = target
+	defer func() { initScriptDirForTest = orig }()
+
+	dir := filepath.Join(bundle, "init.d")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	active := filepath.Join(target, "S03usbdev")
+	hid := "#!/bin/sh\n# kvmhwd hid only\n# USB identity installed\n"
+	for path, script := range map[string]string{
+		active:                                 "#!/bin/sh\n# kvmhwd hid only\n",
+		filepath.Join(dir, "S03usbdev"):        "#!/bin/sh\n# normal mode\n",
+		filepath.Join(dir, "kvm-usb-hid-only"): hid,
+	} {
+		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	installInitScripts(bundle)
+	if script, err := os.ReadFile(active); err != nil || string(script) != hid {
+		t.Fatalf("active script = %q, error = %v", script, err)
+	}
+	if template, err := os.Stat(filepath.Join(target, "kvm-usb-hid-only")); err != nil || template.Mode().Perm()&0o111 != 0 {
+		t.Fatalf("template must not be executable: %v, %v", template, err)
+	}
+}
+
 // An OTA has to be able to deliver a boot script. The bundle carried only the
 // server, web and daemon, so a new script the server depends on — S32usbdhcp,
 // which is what surfaced this — reached a device only by a full flash or

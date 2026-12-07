@@ -126,6 +126,9 @@ jobs:
           cp kvmapp/system/init.d/S31usbnet  bundle/init.d/S31usbnet
           cp kvmapp/system/init.d/S32usbdhcp bundle/init.d/S32usbdhcp
           cp kvmapp/system/init.d/S03usbdev  bundle/init.d/S03usbdev
+          cp kvmapp/system/init.d/S03usbdev  bundle/init.d/kvm-usb-normal
+          cp kvmapp/system/init.d/S03usbhid  bundle/init.d/kvm-usb-hid-only
+          cp kvmapp/system/init.d/kvm-usb-identity bundle/init.d/
           cp kvmapp/system/init.d/S04fuse    bundle/init.d/S04fuse
           mkdir -p bundle/ko
           cp kvmapp/system/ko/fuse.ko bundle/ko/fuse.ko

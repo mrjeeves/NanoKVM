@@ -520,12 +520,26 @@ func installInitScripts(bundleDir string) int {
 		}
 		from := filepath.Join(src, e.Name())
 		to := filepath.Join(initScriptDirForTest, e.Name())
+		if e.Name() == "S03usbdev" {
+			// An OTA must update the selected composition without leaving HID-only mode.
+			if current, err := os.ReadFile(to); err == nil && strings.Contains(string(current), "# kvmhwd hid only") {
+				from = filepath.Join(src, "kvm-usb-hid-only")
+				if _, err := os.Stat(from); err != nil {
+					continue // the older bundle has no updated HID-only script
+				}
+			}
+		}
 		// A missing destination reads as "differs", which is what we want: a
 		// NEW script the server depends on is exactly the case this exists for.
 		if differs, err := filesDiffer(from, to); err == nil && !differs {
 			continue
 		}
-		if err := copyFileMode(from, to, 0o755); err != nil {
+		mode := os.FileMode(0o755)
+		if strings.HasPrefix(e.Name(), "kvm-usb-") {
+			// Source files and mode templates are never boot entry points.
+			mode = 0o644
+		}
+		if err := copyFileMode(from, to, mode); err != nil {
 			log.Warnf("update: install init script %s: %s", e.Name(), err)
 			continue
 		}
