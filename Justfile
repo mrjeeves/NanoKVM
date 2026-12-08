@@ -391,6 +391,8 @@ deploy ip:
     cp kvmapp/system/init.d/S31usbnet    "$p/S31usbnet"
     cp kvmapp/system/init.d/S32usbdhcp   "$p/S32usbdhcp"
     cp kvmapp/system/init.d/S03usbdev    "$p/S03usbdev"
+    cp kvmapp/system/init.d/S03usbhid    "$p/kvm-usb-hid-only"
+    cp kvmapp/system/init.d/kvm-usb-identity "$p/kvm-usb-identity"
     cp kvmapp/system/init.d/S04fuse      "$p/S04fuse"
     cp kvmapp/system/ko/fuse.ko          "$p/fuse.ko"
     # The customer-facing USB drive. Built here rather than on the device (see
@@ -441,7 +443,15 @@ deploy ip:
       # effect at the next boot, which this deploy ends with — the same
       # discipline as the flags below, and the reason we never rebuild a
       # live gadget.
-      cp -f "$d/S03usbdev"      /etc/init.d/S03usbdev
+      cp -f "$d/S03usbdev" /etc/init.d/kvm-usb-normal
+      cp -f "$d/kvm-usb-hid-only" /etc/init.d/kvm-usb-hid-only
+      cp -f "$d/kvm-usb-identity" /etc/init.d/kvm-usb-identity
+      chmod 0644 /etc/init.d/kvm-usb-normal /etc/init.d/kvm-usb-hid-only /etc/init.d/kvm-usb-identity
+      if grep -q '^# kvmhwd hid only' /etc/init.d/S03usbdev; then
+        cp -f /etc/init.d/kvm-usb-hid-only /etc/init.d/S03usbdev
+      else
+        cp -f /etc/init.d/kvm-usb-normal /etc/init.d/S03usbdev
+      fi
       cp -f "$d/S04fuse"       /etc/init.d/S04fuse
       mkdir -p /kvmapp/system/ko
       cp -f "$d/fuse.ko"       /kvmapp/system/ko/fuse.ko

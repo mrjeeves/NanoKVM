@@ -72,8 +72,13 @@ func (s *Service) SetHidMode(c *gin.Context) {
 	}()
 
 	srcScript := ModeNormalScript
+	updatedScript := "/etc/init.d/kvm-usb-normal"
 	if req.Mode == ModeHidOnly {
 		srcScript = ModeHidOnlyScript
+		updatedScript = "/etc/init.d/kvm-usb-hid-only"
+	}
+	if _, err := os.Stat(updatedScript); err == nil {
+		srcScript = updatedScript
 	}
 
 	if err := copyModeFile(srcScript); err != nil {
@@ -161,7 +166,7 @@ func copyModeFile(srcScript string) error {
 	}()
 	log.Debugf("create temporary file: %s", tmpPath)
 
-	if err := tmpFile.Chmod(srcInfo.Mode()); err != nil {
+	if err := tmpFile.Chmod(srcInfo.Mode().Perm() | 0o111); err != nil {
 		_ = tmpFile.Close()
 		log.Errorf("failed to set %s mode: %s", tmpPath, err)
 		return err

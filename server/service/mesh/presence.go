@@ -190,9 +190,11 @@ func buildProfile(nodeID string, conf *config.Config, dev deviceInfo, st *State,
 	}
 
 	var owner *string
+	var usbID string
 	if snap.Owner != "" {
 		o := snap.Owner
 		owner = &o
+		usbID = readUSBIdentity("/sys/kernel/config/usb_gadget/g0", "/etc/nanokvm-usb-serial")
 	}
 
 	var attached *string
@@ -223,6 +225,7 @@ func buildProfile(nodeID string, conf *config.Config, dev deviceInfo, st *State,
 		FleetName:  snap.FleetName,
 		FleetOwner: snap.FleetName, // a fleet is named for its owner; track it
 		Kvm: &KvmAdvert{
+			USBID:        usbID,
 			AttachedTo:   attached,
 			Web:          id,
 			JoiningMesh:  joiningMesh,
