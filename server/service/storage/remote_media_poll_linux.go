@@ -4,6 +4,8 @@ package storage
 
 import (
 	"context"
+
+	"NanoKVM-Server/middleware"
 	"errors"
 	"fmt"
 	"io"
@@ -158,18 +160,26 @@ func (s *Service) RemoteMediaPollOpen(c *gin.Context) {
 		return
 	}
 	var manifest remoteManifest
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
 	if err := c.ShouldBindJSON(&manifest); err != nil || manifest.Size <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid remote-media manifest"})
 		return
 	}
 	manifest.Session = sanitizeSession(manifest.Session)
+	if expected := c.GetString("directMediaSession"); expected != "" && expected != manifest.Session {
+		c.AbortWithStatus(http.StatusForbidden)
+		return
+	}
+	owner := middleware.MeshPeer(c.Request)
 	manifest.Name = sanitizeRemoteName(manifest.Name, manifest.Cdrom)
 
 	s.remote.mu.Lock()
-	if active := s.remote.active; active != nil && active.matches(manifest) && active.poll != nil {
+	if active := s.remote.active; active != nil && active.owner == owner && active.matches(manifest) && active.poll != nil {
 		poll := active.poll
 		s.remote.mu.Unlock()
-		poll.sendStatus("mounted", "")
+		if active.ready.Load() {
+			poll.sendStatus("mounted", "")
+		}
 		c.JSON(http.StatusOK, gin.H{"accepted": true, "resumed": true})
 		return
 	}
@@ -180,7 +190,7 @@ func (s *Service) RemoteMediaPollOpen(c *gin.Context) {
 		cacheDir: filepath.Join(remoteMediaCache, manifest.Session),
 		provider: provider, flights: make(map[int64]*chunkFlight), cached: make(map[int64]uint64),
 	}
-	session := &remoteSession{manifest: manifest, provider: provider, image: image, poll: poll}
+	session := &remoteSession{manifest: manifest, owner: owner, provider: provider, image: image, poll: poll}
 	old := s.remote.active
 	s.remote.active = session
 	s.remote.mu.Unlock()
@@ -202,6 +212,7 @@ func (s *Service) RemoteMediaPollOpen(c *gin.Context) {
 			s.remote.mu.Unlock()
 			return
 		}
+		session.ready.Store(true)
 		poll.sendStatus("mounted", "")
 		go image.backgroundFill()
 	}()
@@ -212,7 +223,7 @@ func (s *Service) activePoll(c *gin.Context) (*remoteSession, *pollRangeProvider
 	s.remote.mu.Lock()
 	defer s.remote.mu.Unlock()
 	active := s.remote.active
-	if active == nil || active.manifest.Session != sessionID || active.poll == nil {
+	if active == nil || active.owner != middleware.MeshPeer(c.Request) || active.manifest.Session != sessionID || active.poll == nil {
 		c.JSON(http.StatusGone, gin.H{"kind": "unmounted"})
 		return nil, nil, false
 	}

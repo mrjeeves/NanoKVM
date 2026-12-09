@@ -322,7 +322,10 @@ func (h *siteHost) serveHTTP(c *meshConn) {
 	defer c.Close()
 
 	peer, _ := h.routePeer(c.route)
-	handler := meshAuthHandler{engine: h.engine, peer: peer}
+	handler := meshAuthHandler{engine: h.engine, peer: peer, routeActive: func() bool {
+		target, active := h.routeTarget(c.route)
+		return active && target.peer == peer
+	}}
 	srv := &http.Server{Handler: handler}
 	// http.Serve consumes the listener; oneShotListener returns c once then
 	// blocks until c closes, at which point Accept returns an error and Serve
@@ -336,12 +339,17 @@ func (h *siteHost) serveHTTP(c *meshConn) {
 type meshPeerKey struct{}
 
 type meshAuthHandler struct {
-	peer   string
-	engine *gin.Engine
+	routeActive func() bool
+	peer        string
+	engine      *gin.Engine
 }
 
 func (m meshAuthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r = middleware.WithMeshAuth(r)
+	r = middleware.WithMeshPeer(r, m.peer)
+	if m.routeActive != nil {
+		r = middleware.WithMeshRouteCheck(r, m.routeActive)
+	}
 	r = r.WithContext(context.WithValue(r.Context(), meshPeerKey{}, m.peer))
 	if !acceptsGzip(r) {
 		m.engine.ServeHTTP(w, r)
