@@ -18,6 +18,7 @@ func storageRouter(r *gin.Engine) {
 	api.POST("/storage/image/delete", service.DeleteImage)     // delete image
 	api.GET("/storage/remote-media/enabled", service.RemoteMediaEnabled)
 	api.GET("/storage/remote-media", service.RemoteMedia)
+	api.POST("/storage/remote-media/direct", service.RemoteMediaDirect)
 	api.POST("/storage/remote-media/session", service.RemoteMediaPollOpen)
 	api.GET("/storage/remote-media/session/next", service.RemoteMediaPollNext)
 	api.POST("/storage/remote-media/session/reply", service.RemoteMediaPollReply)

@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"NanoKVM-Server/middleware"
 	"NanoKVM-Server/proto"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -160,6 +161,8 @@ type remoteFile struct {
 }
 
 type remoteSession struct {
+	owner    string
+	ready    atomic.Bool
 	manifest remoteManifest
 	provider *reconnectingRangeProvider
 	image    *pagedImage
@@ -252,10 +255,11 @@ func (s *Service) RemoteMedia(c *gin.Context) {
 	manifest.Name = sanitizeRemoteName(manifest.Name, manifest.Cdrom)
 
 	connection := newWSRangeProvider(conn)
+	owner := middleware.MeshPeer(c.Request)
 
 	s.remote.mu.Lock()
 	active := s.remote.active
-	if active != nil && active.matches(manifest) && active.provider.attach(connection) {
+	if active != nil && active.owner == owner && active.ready.Load() && active.matches(manifest) && active.provider.attach(connection) {
 		s.remote.mu.Unlock()
 		go connection.run()
 		_ = connection.writeJSON(remoteStatus{Kind: "mounted"})
@@ -271,7 +275,7 @@ func (s *Service) RemoteMedia(c *gin.Context) {
 		cacheDir: filepath.Join(remoteMediaCache, manifest.Session),
 		provider: provider, flights: make(map[int64]*chunkFlight), cached: make(map[int64]uint64),
 	}
-	session := &remoteSession{manifest: manifest, provider: provider, image: image}
+	session := &remoteSession{manifest: manifest, owner: owner, provider: provider, image: image}
 
 	s.remote.mu.Lock()
 	old := s.remote.active
@@ -292,6 +296,7 @@ func (s *Service) RemoteMedia(c *gin.Context) {
 		s.remote.mu.Unlock()
 		return
 	}
+	session.ready.Store(true)
 	_ = connection.writeJSON(remoteStatus{Kind: "mounted"})
 	go image.backgroundFill()
 	<-connection.done
@@ -537,20 +542,45 @@ func (p *pagedImage) chunkLength(index int64) int {
 }
 
 func (p *pagedImage) cachedChunk(index int64) ([]byte, error) {
-	path := filepath.Join(p.cacheDir, fmt.Sprintf("%016x.chunk", index))
-	data, err := os.ReadFile(path)
+	file, err := p.openCachedChunk(index)
 	if err != nil {
 		return nil, err
 	}
-	if len(data) != p.chunkLength(index) {
-		return nil, io.ErrUnexpectedEOF
-	}
+	defer file.Close()
+	data := make([]byte, p.chunkLength(index))
+	_, err = io.ReadFull(file, data)
+	return data, err
+}
+
+func (p *pagedImage) openCachedChunk(index int64) (*os.File, error) {
 	p.cacheMu.Lock()
+	defer p.cacheMu.Unlock()
 	p.ensureCacheStateLocked()
+	file, err := os.Open(filepath.Join(p.cacheDir, fmt.Sprintf("%016x.chunk", index)))
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil || info.Size() != int64(p.chunkLength(index)) {
+		_ = file.Close()
+		if err == nil {
+			err = io.ErrUnexpectedEOF
+		}
+		return nil, err
+	}
 	p.cacheTick++
 	p.cached[index] = p.cacheTick
-	p.cacheMu.Unlock()
-	return data, nil
+	return file, nil
+}
+
+func (p *pagedImage) readCached(index int64, within int, dest []byte) bool {
+	file, err := p.openCachedChunk(index)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	_, err = file.ReadAt(dest, int64(within))
+	return err == nil
 }
 
 func (p *pagedImage) writeChunk(index int64, data []byte) error {
@@ -621,6 +651,9 @@ func (p *pagedImage) getChunk(ctx context.Context, index int64) ([]byte, error) 
 	p.mu.Unlock()
 	length := p.chunkLength(index)
 	data, err := p.provider.readAt(ctx, index*p.chunkSize, length)
+	if err == nil && len(data) != length {
+		err = io.ErrUnexpectedEOF
+	}
 	if err == nil {
 		err = p.writeChunk(index, data)
 	}
@@ -644,12 +677,16 @@ func (p *pagedImage) readAt(ctx context.Context, dest []byte, offset int64) (int
 		position := offset + int64(written)
 		index := position / p.chunkSize
 		within := int(position % p.chunkSize)
-		chunk, err := p.getChunk(ctx, index)
-		if err != nil {
-			return written, err
+		next := min(len(dest)-written, p.chunkLength(index)-within)
+		target := dest[written : written+next]
+		if !p.readCached(index, within, target) {
+			chunk, err := p.getChunk(ctx, index)
+			if err != nil {
+				return written, err
+			}
+			copy(target, chunk[within:])
 		}
-		n := copy(dest[written:], chunk[within:])
-		written += n
+		written += next
 	}
 	return written, nil
 }
@@ -694,17 +731,18 @@ func (f *remoteFile) Open(_ context.Context, flags uint32) (fs.FileHandle, uint3
 	if flags&(syscall.O_WRONLY|syscall.O_RDWR) != 0 {
 		return nil, 0, syscall.EROFS
 	}
-	return nil, fuse.FOPEN_DIRECT_IO, 0
+	// This inode belongs to one read-only media session. Let the kernel
+	// reuse its pages and issue read-ahead for sequential USB reads.
+	return nil, fuse.FOPEN_KEEP_CACHE, 0
 }
 
 func (f *remoteFile) Read(ctx context.Context, _ fs.FileHandle, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
-	buffer := make([]byte, len(dest))
-	n, err := f.image.readAt(ctx, buffer, off)
+	n, err := f.image.readAt(ctx, dest, off)
 	if err != nil && !errors.Is(err, io.EOF) {
 		log.Warnf("remote media read at %d failed: %s", off, err)
 		return nil, syscall.EIO
 	}
-	return fuse.ReadResultData(buffer[:n]), 0
+	return fuse.ReadResultData(dest[:n]), 0
 }
 
 func (s *remoteSession) start() error {
@@ -739,6 +777,7 @@ func (s *remoteSession) start() error {
 	root := &remoteRoot{image: s.image, name: s.manifest.Name}
 	server, err := fs.Mount(remoteMediaMount, root, &fs.Options{MountOptions: fuse.MountOptions{
 		FsName: "allmystuff-remote-media", Name: "allmystuff", DirectMount: true,
+		MaxReadAhead: remoteChunkSize,
 	}})
 	if err != nil {
 		return fmt.Errorf("mount remote-media FUSE file: %w", err)

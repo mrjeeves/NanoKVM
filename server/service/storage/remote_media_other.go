@@ -28,6 +28,10 @@ func (s *Service) RemoteMedia(c *gin.Context) {
 	c.AbortWithStatus(http.StatusNotImplemented)
 }
 
+func (s *Service) RemoteMediaDirect(c *gin.Context) {
+	c.AbortWithStatus(http.StatusNotImplemented)
+}
+
 func (s *Service) RemoteMediaPollOpen(c *gin.Context) {
 	c.AbortWithStatus(http.StatusNotImplemented)
 }
