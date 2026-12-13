@@ -2,6 +2,8 @@ package mesh
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"math/rand"
 	"os"
@@ -222,6 +224,7 @@ func buildProfile(nodeID string, conf *config.Config, dev deviceInfo, st *State,
 			Loopback: false,
 		}},
 		Version:    version,
+		FleetID:    fleetDisplayID(snap.FleetKey),
 		FleetName:  snap.FleetName,
 		FleetOwner: snap.FleetName, // a fleet is named for its owner; track it
 		Kvm: &KvmAdvert{
@@ -271,4 +274,14 @@ func newBootID() uint64 {
 		b = 1
 	}
 	return b
+}
+
+// Match AMS Ownership::fleet_display_id. Only for display grouping. Never
+// use an advertised ID for trust, roster checks or network admission.
+func fleetDisplayID(key string) string {
+	if key == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("AMS fleet display v1\x00" + key))
+	return hex.EncodeToString(sum[:])
 }
