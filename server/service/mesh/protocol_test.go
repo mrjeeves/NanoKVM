@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"NanoKVM-Server/config"
 )
 
 // roundTripJSON marshals v, unmarshals into a fresh value of the same type, and
@@ -478,4 +480,35 @@ func contains(ss []string, s string) bool {
 		}
 	}
 	return false
+}
+
+func TestFleetDisplayIDInPresence(t *testing.T) {
+	st := LoadState(t.TempDir())
+	profile := func() NodeProfile {
+		return buildProfile("device", &config.Config{}, deviceInfo{}, st, "test", 1, "", nil, "")
+	}
+	if strings.Contains(mustMarshal(t, profile()), "fleet_id") {
+		t.Fatal("unclaimed profile includes a fleet ID")
+	}
+	// Shared with the Rust node test. Hash the stored string, not decoded hex.
+	key := strings.Repeat("0123456789abcdef", 4)
+	const want = "f67f1bfc20a7d4a08d3d7991560ca83ce1ca4266771cddff58e868d2eea6a4b4"
+	st.TryClaim("old-claimant", "Owner")
+	st.AdoptFleetKey(key, "Studio", nil)
+	wire := mustMarshal(t, profile())
+	if !strings.Contains(wire, "\"fleet_id\":\""+want+"\"") || strings.Contains(wire, key) {
+		t.Fatal("wrong fleet display ID or exposed fleet key")
+	}
+	st.AdoptFleetKey(key, "Renamed", nil)
+	if profile().FleetID != want {
+		t.Fatal("rename changed identity")
+	}
+	st.AdoptFleetKey(strings.Repeat("a", 64), "Renamed", nil)
+	if profile().FleetID == want {
+		t.Fatal("same name collapsed different fleets")
+	}
+	st.Unclaim()
+	if strings.Contains(mustMarshal(t, profile()), "fleet_id") {
+		t.Fatal("unclaim retained previous identity")
+	}
 }

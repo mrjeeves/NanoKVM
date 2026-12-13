@@ -127,6 +127,7 @@ type NodeProfile struct {
 	Features   []string     `json:"features,omitempty"`
 	Sites      []SiteAdvert `json:"sites,omitempty"`
 	Version    string       `json:"version,omitempty"`
+	FleetID    string       `json:"fleet_id,omitempty"`
 	FleetName  string       `json:"fleet_name,omitempty"`
 	FleetOwner string       `json:"fleet_owner,omitempty"`
 	Kvm        *KvmAdvert   `json:"kvm,omitempty"`
