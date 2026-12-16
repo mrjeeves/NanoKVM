@@ -1,7 +1,7 @@
 name: Release
 
 # Build the RISC-V device payload in CI and publish it as ONE release asset —
-# the NanoKVM server, the web UI bundle, AND the pinned MyOwnMesh daemon bundled
+# the NanoKVM server, web UI, OLED app, and pinned MyOwnMesh daemon bundled
 # together (nanokvm-mesh-riscv64.tar.gz), like AllMyStuff bundles the daemon into
 # its app. So devs (and `just fetch`/`just install`) download a complete,
 # ready-to-deploy build instead of running the Docker builder locally. Triggered
@@ -9,15 +9,9 @@ name: Release
 #
 # The server is the established `make app` build, just without Docker: it needs
 # only Go + the Sophgo host-tools cross toolchain + the checked-in C906 shared
-# libraries (server/dl_lib) and headers (server/include). The MaixCDK SDK is
-# NOT needed here — it only regenerates libkvm, which is already committed. The
-# daemon is not built here at all: it's downloaded from the MyOwnMesh release
-# pinned in .myownmesh-rev and bundled in.
-#
-# The OLED app (kvm_system) is deliberately NOT built here — it needs the full
-# MaixCDK SDK and an emulated riscv build, far too heavy for this job. It's a
-# local `just build-oled`/`build-risc` artifact; the download/install path ships
-# server + web + daemon, and `just deploy` adds the OLED app when it's present.
+# libraries (server/dl_lib) and headers (server/include). The OLED app uses
+# the MaixCDK build stage. The daemon comes from the MyOwnMesh release pinned
+# in .myownmesh-rev.
 
 on:
   push:
@@ -145,13 +139,19 @@ jobs:
           file bundle/myownmesh bundle/NanoKVM-Server
           test -f bundle/web/index.html
 
-      # The device payload: the server + the web bundle + the pinned daemon in one
-      # tarball (+ .sha256). `just fetch`/`install` download this single asset.
-      - name: Package device bundle (server + web + daemon)
+      - name: Build the RISC-V OLED app
+        timeout-minutes: 25
+        run: |
+          docker buildx build --platform linux/amd64 --target oled \
+            --output type=local,dest=bundle -f docker/Dockerfile .
+          test -x bundle/kvm_system
+          readelf -h bundle/kvm_system | grep -E 'Machine:.*RISC-V'
+
+      - name: Package device bundle
         run: |
           set -e
           NAME="nanokvm-mesh-riscv64"
-          tar -czf "${NAME}.tar.gz" -C bundle NanoKVM-Server myownmesh web init.d ko usbdisk.img.gz
+          tar -czf "${NAME}.tar.gz" -C bundle NanoKVM-Server myownmesh web kvm_system init.d ko usbdisk.img.gz
           sha256sum "${NAME}.tar.gz" > "${NAME}.tar.gz.sha256"
           ls -la "${NAME}.tar.gz"*
 

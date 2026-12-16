@@ -16,9 +16,7 @@ maixcdk_build() {
   
   if [ "$input_value" = "from_zero" ]
   then
-    maixcdk build <<EOF
-2
-EOF
+    maixcdk build -p maixcam
   else
     maixcdk build
   fi

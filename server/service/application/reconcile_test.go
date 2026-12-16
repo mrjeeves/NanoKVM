@@ -199,7 +199,7 @@ func TestInstallReleaseFromBundleDeliversScriptsAndDaemon(t *testing.T) {
 // A bundle whose daemon already matches must still deliver a changed script.
 // The two are independent payloads; gating one on the other is how a device
 // ends up current in one half and stale in the other.
-func TestInstallReleaseFromBundleShipsScriptsWithUnchangedDaemon(t *testing.T) {
+func TestInstallReleaseFromBundleShipsScriptsAndOLEDWithUnchangedDaemon(t *testing.T) {
 	root := t.TempDir()
 	bundle := bundleWithDaemon(t, root, "same-daemon")
 	scriptDir := filepath.Join(bundle, "init.d")
@@ -207,6 +207,10 @@ func TestInstallReleaseFromBundleShipsScriptsWithUnchangedDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(scriptDir, "S03usbdev"), []byte("#!/bin/sh\nexit 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oledSrc := filepath.Join(bundle, "kvm_system")
+	if err := os.WriteFile(oledSrc, []byte("bundled-oled"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	daemon := installedDaemon(t, root, "same-daemon")
@@ -223,7 +227,17 @@ func TestInstallReleaseFromBundleShipsScriptsWithUnchangedDaemon(t *testing.T) {
 	if daemonChanged {
 		t.Error("identical daemon was replaced")
 	}
-	if scripts != 1 {
-		t.Errorf("installed %d scripts, want 1", scripts)
+	if scripts != 2 {
+		t.Errorf("installed %d components, want 2", scripts)
+	}
+	if err := os.Remove(oledSrc); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := installReleaseFromBundle(bundle, daemon); err != nil {
+		t.Fatalf("install an older bundle: %v", err)
+	}
+	oled := filepath.Join(root, "kvm_system", "kvm_system")
+	if got := read(t, oled); got != "bundled-oled" {
+		t.Errorf("OLED app = %q, want bundled-oled", got)
 	}
 }

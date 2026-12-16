@@ -163,8 +163,7 @@ func runChannelUpdate(version string) (bool, error) {
 		return false, fmt.Errorf("checksum: %w", err)
 	}
 
-	// Extract and install the server + web over /kvmapp (and the daemon if it
-	// changed).
+	// Extract and install the release over /kvmapp.
 	extractDir := filepath.Join(CacheDir, "bundle")
 	if _, err := utils.UnTarGz(bundlePath, extractDir); err != nil {
 		return false, fmt.Errorf("extract: %w", err)
@@ -266,9 +265,8 @@ func sha256File(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// installBundle places our build's server binary and web tree from the
-// extracted bundle into appDir (/kvmapp on device), atomically and with a
-// scoped backup so a mid-swap failure rolls all parts back together.
+// installBundle places the server, web tree, and optional OLED app in appDir
+// (/kvmapp on device), with backups to roll back a failed swap.
 //
 // It also swaps in the pinned myownmesh daemon the bundle carries, but ONLY
 // when that binary differs from the one already installed — the common
@@ -401,6 +399,18 @@ func installBundle(bundleDir, appDir string) (bool, error) {
 			_ = os.Rename(webBackup, webDst)
 		}
 		_ = os.RemoveAll(webStage)
+		restore(serverBackup, serverDst)
+		if swapDaemon {
+			restore(daemonBackup, daemonDst)
+		}
+		return false, err
+	}
+
+	if _, err := installOLEDFromBundle(bundleDir, appDir); err != nil {
+		_ = os.RemoveAll(webDst)
+		if isDir(webBackup) {
+			_ = os.Rename(webBackup, webDst)
+		}
 		restore(serverBackup, serverDst)
 		if swapDaemon {
 			restore(daemonBackup, daemonDst)

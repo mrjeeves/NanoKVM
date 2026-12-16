@@ -52,10 +52,15 @@ RUN cd ~ \
 
 COPY --chown=$DOCKER_USER . /home/$DOCKER_USER/NanoKVM
 
-RUN cd ~/MaixCDK \
+RUN export PYTHONUNBUFFERED=1 \
+    && cd ~/MaixCDK \
     && . ./bin/activate \
     && cd ~/NanoKVM/support/sg2002 \
     && ./build kvm_system
+
+FROM scratch AS oled
+ARG DOCKER_USER=build
+COPY --from=sdk --chmod=0755 /home/$DOCKER_USER/NanoKVM/support/sg2002/kvm_system/dist/kvm_system_release/kvm_system /kvm_system
 
 # ── Lean server builder: Go + host-tools only (NO MaixCDK). ───────────────────
 # Building NanoKVM-Server needs only Go, the riscv64 cross toolchain, and the

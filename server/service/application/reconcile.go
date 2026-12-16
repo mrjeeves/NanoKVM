@@ -86,7 +86,7 @@ func ReconcileRelease(version, daemonBin, stateDir string) {
 			_ = exec.Command("sh", "-c", daemonRestartCmd).Run()
 		}
 		if scripts > 0 {
-			log.Infof("release reconcile: installed %d boot script(s) for %s; they take effect on the next restart",
+			log.Infof("release reconcile: staged %d component(s) for %s; they take effect on the next restart",
 				scripts, version)
 		}
 		if !daemonChanged && scripts == 0 {
@@ -144,9 +144,8 @@ func reconcileRelease(version, daemonBin string) (bool, int, error) {
 }
 
 // installReleaseFromBundle installs the parts of an extracted bundle that a
-// device updated by an older server never received: the boot scripts and the
-// pinned daemon. Reports whether the daemon changed and how many scripts were
-// written.
+// device updated by an older server never received. It reports whether the
+// daemon changed and how many other components were staged for restart.
 //
 // Scripts first, and their result is returned even when the daemon step fails:
 // they're independent payloads, a bundle whose daemon already matches must
@@ -162,11 +161,39 @@ func installReleaseFromBundle(bundleDir, daemonBin string) (bool, int, error) {
 	if installUsbDisk(bundleDir) {
 		scripts++
 	}
+	oledChanged, err := installOLEDFromBundle(bundleDir, appDir)
+	if err != nil {
+		return false, scripts, err
+	}
+	if oledChanged {
+		scripts++
+	}
 	daemonChanged, err := installDaemonFromBundle(bundleDir, daemonBin)
 	if err != nil {
 		return false, scripts, err
 	}
 	return daemonChanged, scripts, nil
+}
+
+// installOLEDFromBundle leaves the installed OLED app in place for older
+// bundles. S95nanokvm starts the new copy from /kvmapp on the next restart.
+func installOLEDFromBundle(bundleDir, appDir string) (bool, error) {
+	src := filepath.Join(bundleDir, "kvm_system")
+	if !isFile(src) {
+		return false, nil
+	}
+	dst := filepath.Join(appDir, "kvm_system", "kvm_system")
+	differs, err := filesDiffer(src, dst)
+	if err != nil {
+		return false, fmt.Errorf("compare OLED app: %w", err)
+	}
+	if !differs {
+		return false, nil
+	}
+	if err := atomicSwapFile(src, dst); err != nil {
+		return false, fmt.Errorf("install OLED app: %w", err)
+	}
+	return true, nil
 }
 
 // installDaemonFromBundle swaps the bundle's myownmesh into daemonDst when it
