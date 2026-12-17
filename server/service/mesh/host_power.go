@@ -198,6 +198,11 @@ func (b *Bridge) publishHostPowerChange() {
 	b.mu.Lock()
 	ctl := b.ctl
 	nets := append([]string(nil), b.networks...)
+	for id, lease := range b.managers.live {
+		if time.Now().Before(lease.until) {
+			nets = append(nets, id)
+		}
+	}
 	b.mu.Unlock()
 	if ctl == nil {
 		return
@@ -212,6 +217,9 @@ func (b *Bridge) publishHostPowerChange() {
 		}
 		for _, peer := range peers {
 			key := pubkeyPart(peer.DeviceID)
+			if managedRoom(network) && !b.managerActive(network, peer.DeviceID) {
+				continue
+			}
 			if peer.Status != peerStatusActive || sent[key] || !b.senderMayControl(peer.DeviceID) {
 				continue
 			}

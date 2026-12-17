@@ -20,6 +20,10 @@ func (b *Bridge) handleControl(network, from string, msg ControlMessage) {
 	case ControlKindApp:
 		b.handleApp(network, from, msg.App)
 	case ControlKindProfileRequest:
+		if managedRoom(network) {
+			b.greetPeer(network, from)
+			return
+		}
 		b.reAdvertise()
 	default:
 		// share / site / unknown — not acted on in v1.
@@ -40,7 +44,7 @@ func (b *Bridge) handleApp(network, from string, ac *AppControl) {
 		b.handleKvmSupportGrant(from, ac)
 		return
 	}
-	if !b.senderMayControl(from) {
+	if !b.senderMayApproveSupport(from) {
 		log.Infof("mesh: app control %q from non-owner %s ignored", ac.Kind, from)
 		return
 	}
@@ -195,9 +199,9 @@ func (b *Bridge) handleOwnership(network, from string, oc *OwnershipControl) {
 		// off the screen can join), so an ungated FleetKey would let anyone
 		// there capture an unclaimed device onto their own fleet. An
 		// unclaimed device (no owner) fails this closed; the owner passes via
-		// the owner==from arm of senderMayControl. Mirrors AllMyStuff's node,
+		// the owner==from arm of senderMayApproveSupport. Mirrors AllMyStuff's node,
 		// which rejects a fleet key from anyone but the recorded owner.
-		if !b.senderMayControl(from) {
+		if !b.senderMayApproveSupport(from) {
 			log.Infof("mesh: fleet key from non-owner %s ignored", from)
 			return
 		}
@@ -227,7 +231,7 @@ func (b *Bridge) handleOwnership(network, from string, oc *OwnershipControl) {
 	case OwnershipKindRelease:
 		// "You're no longer mine" — the unclaim. Owner/fleet gated like every
 		// curation; a stranger can't factory-reset your KVM's mesh identity.
-		if !b.senderMayControl(from) {
+		if !b.senderMayApproveSupport(from) {
 			log.Infof("mesh: release from non-owner %s ignored", from)
 			return
 		}
@@ -249,7 +253,13 @@ func (b *Bridge) handleKvm(network, from string, kc *KvmControl) {
 	if kc == nil {
 		return
 	}
-	if !b.senderMayControl(from) {
+	if kc.Kind == KvmControlKindRequestHostPower {
+		if b.senderMayControl(from) {
+			b.sendPresenceTo(network, from, b.hostPowerSnapshot())
+		}
+		return
+	}
+	if !b.senderMayApproveSupport(from) {
 		log.Infof("mesh: kvm control from non-owner %s ignored", from)
 		return
 	}
@@ -296,8 +306,6 @@ func (b *Bridge) handleKvm(network, from string, kc *KvmControl) {
 		go b.applyMeshAdd(kc.NetworkID)
 	case KvmControlKindMeshRemove:
 		go b.applyMeshRemove(kc.NetworkID)
-	case KvmControlKindRequestHostPower:
-		b.sendPresenceTo(network, from, b.hostPowerSnapshot())
 	default:
 		// unknown — ignore.
 	}
@@ -327,30 +335,31 @@ func (b *Bridge) handleRoute(network, from string, rc *RouteControl) {
 			// A media kind this build doesn't stream — ignore.
 		}
 
-	case RouteControlKindTeardown:
-		b.sites.tearDownRoute(rc.RouteID)
-		b.stopDisplayRoute(rc.RouteID)
-		b.clearInputRoute(rc.RouteID)
-		log.Debugf("mesh: tore down route %s", rc.RouteID)
+	case RouteControlKindTeardown, RouteControlKindReject:
+		// Empty route IDs are an internal wildcard. A network peer must
+		// identify its own route, including when abandoning an offer.
+		if rc.RouteID == "" || from == "" {
+			return
+		}
+		if peer, ok := b.sites.routePeer(rc.RouteID); ok && canonicalEqual(peer, from) {
+			b.sites.tearDownRoute(rc.RouteID)
+		}
+		b.mu.Lock()
+		sess := b.display
+		input := b.inputRoute == rc.RouteID && canonicalEqual(b.inputPeer, from)
+		b.mu.Unlock()
+		if sess != nil && sess.routeID == rc.RouteID && canonicalEqual(sess.peer, from) {
+			b.stopDisplaySession(sess)
+		}
+		if input {
+			b.clearInputRoute(rc.RouteID)
+		}
 
 	case RouteControlKindRefresh:
 		b.handleRouteRefresh(from, rc)
 
 	case RouteControlKindTune:
 		b.handleRouteTune(from, rc)
-
-	case RouteControlKindReject:
-		// The offerer refused/abandoned a route we track (e.g. it expired the
-		// offer and re-offered under a fresh id) — treat like a teardown, but
-		// only from the peer the route actually belongs to.
-		if peer, ok := b.sites.routePeer(rc.RouteID); ok && peer == from {
-			b.sites.tearDownRoute(rc.RouteID)
-			log.Debugf("mesh: peer rejected route %s — torn down", rc.RouteID)
-		}
-		// A native route the offerer abandons is torn down the same way (the
-		// stop/clear helpers no-op unless the id matches the active route).
-		b.stopDisplayRoute(rc.RouteID)
-		b.clearInputRoute(rc.RouteID)
 
 	default:
 		// accept / video_lane / unknown — nothing to do host-side.
@@ -368,21 +377,18 @@ func (b *Bridge) handleSiteOffer(network, from string, rc *RouteControl) {
 		b.sendRouteReject(network, from, routeID, "not this KVM's owner — claim it first")
 		return
 	}
-	b.sites.markRouteActive(routeID, network, from)
+	if !b.sites.markRouteActive(routeID, network, from) {
+		b.sendRouteReject(network, from, routeID, "site route already in use")
+		return
+	}
 	if err := b.sendControlTo(network, from, NewRouteAccept(routeID)); err != nil {
 		log.Warnf("mesh: send route Accept to %s: %s", from, err)
 	}
 	log.Infof("mesh: accepted site route %s from %s", routeID, from)
 }
 
-// senderMayControl reports whether `from` is allowed to curate this device —
-// its owner or a member of the same fleet, exactly the authority the protocol
-// documents (app.rs KvmControl: "only the device's owner or a fleet co-member
-// is obeyed") and the GUI offers controls for. The mesh authenticates the
-// sender, so this is a real check; the fleet half reads the cached roster of
-// the fleet's closed network (signed membership, refreshed off this
-// goroutine). With no recorded owner the device is unclaimed and curation is
-// refused (claim first).
+// Console use is temporary. Membership changes, reattachment, support
+// consent and restarting the appliance require independent fleet authority.
 func (b *Bridge) senderMayControl(from string) bool {
 	// A support grant permits control but cannot mint or extend consent.
 	if b.cecApprovedTech(from) {
@@ -391,7 +397,7 @@ func (b *Bridge) senderMayControl(from string) bool {
 	if b.delegatedApprovedTech(from) {
 		return true
 	}
-	return b.senderMayApproveSupport(from)
+	return b.senderMayApproveSupport(from) || b.managedPeer(from)
 }
 
 // Consent over a mesh tunnel belongs to the owner/fleet, never a temporary
