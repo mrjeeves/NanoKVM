@@ -37,6 +37,7 @@ type siteHost struct {
 	// engine over the meshConn); overridable in tests that exercise only the
 	// demux without driving HTTP.
 	serveConn func(*meshConn)
+	authorize func(string, *http.Request) bool
 
 	mu sync.Mutex
 	// conns is keyed by route then conn id.
@@ -92,10 +93,14 @@ func newSiteHost(engine *gin.Engine, allowedPort uint16, send func(network, peer
 
 // markRouteActive records that we accepted a site route Offer from peer, so its
 // media SiteFrames are served.
-func (h *siteHost) markRouteActive(route, network, peer string) {
+func (h *siteHost) markRouteActive(route, network, peer string) bool {
 	h.mu.Lock()
+	defer h.mu.Unlock()
+	if active, ok := h.activeRoutes[route]; ok && active.peer != peer {
+		return false
+	}
 	h.activeRoutes[route] = siteRoute{network: network, peer: peer}
-	h.mu.Unlock()
+	return true
 }
 
 // tearDownRoute closes every connection of a route and drops it from the active
@@ -322,7 +327,7 @@ func (h *siteHost) serveHTTP(c *meshConn) {
 	defer c.Close()
 
 	peer, _ := h.routePeer(c.route)
-	handler := meshAuthHandler{engine: h.engine, peer: peer, routeActive: func() bool {
+	handler := meshAuthHandler{engine: h.engine, authorize: h.authorize, peer: peer, routeActive: func() bool {
 		target, active := h.routeTarget(c.route)
 		return active && target.peer == peer
 	}}
@@ -339,12 +344,17 @@ func (h *siteHost) serveHTTP(c *meshConn) {
 type meshPeerKey struct{}
 
 type meshAuthHandler struct {
+	authorize   func(string, *http.Request) bool
 	routeActive func() bool
 	peer        string
 	engine      *gin.Engine
 }
 
 func (m meshAuthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if m.authorize != nil && (m.routeActive == nil || !m.routeActive() || !m.authorize(m.peer, r)) {
+		http.Error(w, "This operation requires device administration.", http.StatusForbidden)
+		return
+	}
 	r = middleware.WithMeshAuth(r)
 	r = middleware.WithMeshPeer(r, m.peer)
 	if m.routeActive != nil {

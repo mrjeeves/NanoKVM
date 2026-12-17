@@ -90,6 +90,7 @@ type Bridge struct {
 	// connect-time ensure, mesh add/remove commands, unclaim) so two of them
 	// can't interleave their list/add/remove sequences.
 	membershipMu sync.Mutex
+	managers     managerState
 
 	mu          sync.Mutex
 	nodeID      string
@@ -160,6 +161,7 @@ func NewBridge(engine *gin.Engine, conf *config.Config) *Bridge {
 	}
 	// The site host serves only our advertised web port.
 	b.sites = newSiteHost(engine, port, b.sendSiteFrame)
+	b.sites.authorize = b.allowSiteRequest
 	// A frame on a dead route gets a Reject back: after a bridge restart only
 	// we can tell a viewer its accepted tunnel no longer exists (AllMyStuff
 	// deliberately never NACKs the site plane itself).
@@ -236,6 +238,7 @@ func (b *Bridge) connectAndRun(stop <-chan struct{}) error {
 	defer func() {
 		b.mu.Lock()
 		b.running = false
+		b.clearManagersLocked()
 		b.mu.Unlock()
 		_ = events.Close()
 		_ = ctl.Close()
@@ -617,6 +620,11 @@ func (b *Bridge) ensureMemberships() error {
 	}
 	present := map[string]bool{}
 	for _, n := range nets {
+		// Silent device sessions never survive a bridge restart.
+		if managedRoom(n.NetworkID) {
+			_ = b.networkRemove(n.NetworkID)
+			continue
+		}
 		present[n.NetworkID] = true
 	}
 
@@ -818,7 +826,7 @@ func (b *Bridge) applyMeshAdd(networkID string) {
 		log.Infof("mesh: mesh_add %q refused: %s", networkID, err)
 		return
 	}
-	if b.isFleetMesh(id) {
+	if b.isFleetMesh(id) || managedRoom(id) {
 		log.Infof("mesh: mesh_add %s refused: the fleet mesh is governed by the fleet key", id)
 		return
 	}
@@ -865,7 +873,7 @@ func (b *Bridge) applyMeshRemove(networkID string) {
 		log.Infof("mesh: mesh_remove %q refused: %s", networkID, err)
 		return
 	}
-	if b.isFleetMesh(id) {
+	if b.isFleetMesh(id) || managedRoom(id) {
 		log.Infof("mesh: mesh_remove %s refused: leaving the fleet is Release + governance, not a membership edit", id)
 		return
 	}
@@ -919,6 +927,12 @@ func (b *Bridge) unclaim(from string) {
 	cecTechs := b.state.CecGrantKeys()
 	if !b.state.Unclaim() {
 		return
+	}
+	b.mu.Lock()
+	managers := b.clearManagersLocked()
+	b.mu.Unlock()
+	for _, actor := range managers {
+		b.evictTech(actor)
 	}
 	// The state notifier just re-advertised the claimable profile on the
 	// still-joined meshes (the old fleet included) — a cooperative goodbye —
@@ -1497,10 +1511,18 @@ func (b *Bridge) joinPlanes(networkID string) error {
 	// stream, so a request written there sits unanswered until the read
 	// deadline. That was the "read response: i/o timeout" bring-up loop: the
 	// daemon was healthy, the request was just on the wrong socket.
-	for _, ch := range []string{ChannelPresence, ChannelControl, ChannelMedia} {
+	channels := []string{ChannelPresence, ChannelControl, ChannelMedia}
+	if b.isFleetMesh(networkID) {
+		channels = append(channels, managementChannel)
+	}
+	for _, ch := range channels {
 		if err := ctl.ChannelSubscribe(events.ClientID(), networkID, ch); err != nil {
 			return err
 		}
+	}
+	if managedRoom(networkID) {
+		// Targeted greetings only. Never publish this room as a membership.
+		return nil
 	}
 	if err := b.advertiseCapabilities(networkID); err != nil {
 		return err
@@ -1543,6 +1565,13 @@ func (b *Bridge) advertiseCapabilities(networkID string) error {
 // by channel: presence is ignored host-side (we broadcast, we don't consume our
 // own roster), control is handled, media carries site frames.
 func (b *Bridge) onChannelInbound(ci ChannelInbound) {
+	if ci.Channel == managementChannel {
+		b.enqueueManagement(ci)
+		return
+	}
+	if managedRoom(ci.Network) && !b.managerActive(ci.Network, ci.From) {
+		return
+	}
 	switch ci.Channel {
 	case CecChannelControl:
 		// The CEC connect handshake (a technician requesting access by support number).
@@ -1589,11 +1618,15 @@ func (b *Bridge) greetPeer(network, peer string) {
 	if b.greetedAt == nil {
 		b.greetedAt = map[string]time.Time{}
 	}
-	if t, ok := b.greetedAt[peer]; ok && time.Since(t) < greetCooldown {
+	greeting := peer
+	if managedRoom(network) {
+		greeting = network
+	}
+	if t, ok := b.greetedAt[greeting]; ok && time.Since(t) < greetCooldown {
 		b.mu.Unlock()
 		return
 	}
-	b.greetedAt[peer] = time.Now()
+	b.greetedAt[greeting] = time.Now()
 	b.mu.Unlock()
 	var power *KvmHostPower
 	if b.senderMayControl(peer) {

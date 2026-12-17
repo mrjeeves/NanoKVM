@@ -167,10 +167,17 @@ func (b *Bridge) handleDisplayOffer(network, from string, rc *RouteControl) {
 		return
 	}
 
+	// Opening the pipe can outlast a temporary lease.
+	if !b.senderMayControl(from) {
+		_ = pipe.Close()
+		b.sendRouteReject(network, from, routeID, "access ended")
+		return
+	}
+
 	// One-screen policy with EVICT-AND-REPLACE. An authorized re-offer — the
 	// viewer re-homing its stream across a window transition (popout, source
 	// switch, a racing re-offer) — supersedes the active session instead of
-	// being rejected. senderMayControl already gated this to the owner/fleet, so
+	// being rejected. senderMayControl already checked the viewer's access, so
 	// any offer reaching here is the legitimate viewer; rejecting only ever
 	// stranded it mid-transition (the "video dies on a transition and never
 	// comes back" report). Evicting under the SAME lock that commits the
@@ -263,7 +270,7 @@ func (b *Bridge) handleRouteRefresh(from string, rc *RouteControl) {
 	sess := b.display
 	vs := b.videoSource
 	b.mu.Unlock()
-	if sess == nil || sess.routeID != rc.RouteID || vs == nil {
+	if sess == nil || sess.routeID != rc.RouteID || !canonicalEqual(sess.peer, from) || vs == nil {
 		return
 	}
 	if !b.senderMayControl(from) {
@@ -283,7 +290,7 @@ func (b *Bridge) handleRouteTune(from string, rc *RouteControl) {
 	sess := b.display
 	vs := b.videoSource
 	b.mu.Unlock()
-	if sess == nil || sess.routeID != rc.RouteID || vs == nil {
+	if sess == nil || sess.routeID != rc.RouteID || !canonicalEqual(sess.peer, from) || vs == nil {
 		return
 	}
 	if !b.senderMayControl(from) {
