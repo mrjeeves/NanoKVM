@@ -1,0 +1,31 @@
+name: OLED build
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/oled.yml'
+      - '.github/workflows/release.yml'
+      - 'docker/Dockerfile'
+      - 'support/sg2002/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  oled:
+    name: Build NanoKVM OLED app (linux-riscv64)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          docker buildx build --platform linux/amd64 --target oled \
+            --output type=local,dest=oled -f docker/Dockerfile .
+          test -x oled/kvm_system
+          readelf -h oled/kvm_system | grep -E 'Machine:.*RISC-V'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nanokvm-oled-riscv64
+          path: oled/kvm_system
+          if-no-files-found: error

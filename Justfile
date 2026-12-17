@@ -312,7 +312,7 @@ usbdisk OUT="kvmapp/usbdisk.img.gz":
 # .myownmesh-rev daemon into it (like AllMyStuff bundles the daemon into its
 # app), so this single download has both binaries and no build is needed.
 #
-# Download the device bundle (latest release, or VERSION): server + daemon.
+# Download the device bundle (latest release, or VERSION).
 fetch VERSION="latest":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -342,7 +342,13 @@ fetch VERSION="latest":
     chmod +x server/NanoKVM-Server "{{daemon_dst}}"
     rm -rf web/dist && mkdir -p web/dist && cp -a "$tmp/web/." web/dist/
     echo "OK -> server/NanoKVM-Server + {{daemon_dst}} + web/dist"
-    echo "   (the OLED app isn't in the release bundle — build it with 'just build-oled' if you want the on-screen mesh name)"
+    if [ -f "$tmp/kvm_system" ]; then
+      mkdir -p "$(dirname "{{oled_dst}}")"
+      install -m 0755 "$tmp/kvm_system" "{{oled_dst}}"
+      echo "OK -> {{oled_dst}}"
+    else
+      echo "   (this release predates the bundled OLED app; use 'just build-oled' to build it locally)"
+    fi
     echo "Now: just deploy <device-ip>   (or use 'just install <device-ip>')"
 
 # Fetch the prebuilt device bundle, deploy it, and reboot the device.
@@ -368,7 +374,7 @@ release VERSION:
     git push origin "v{{VERSION}}"
     echo ""
     echo "✓ pushed tag v{{VERSION}} — the release workflow is building the device bundle."
-    echo "  It publishes nanokvm-mesh-riscv64.tar.gz (server + pinned daemon)."
+    echo "  It publishes nanokvm-mesh-riscv64.tar.gz (server, web, OLED, and pinned daemon)."
     echo "  Then: just install <device-ip>   (downloads that bundle and deploys)"
 
 # Copy the complete device build (server + daemon + web + init scripts + OLED +
@@ -406,8 +412,7 @@ deploy ip:
     fi
     cp "{{oled_logo}}"                   "$p/logo.bin"
     cp -a web/dist/.                     "$p/web/"
-    # OLED app is optional — only the local build-risc build produces it (too
-    # heavy for release CI); bundle it when present, install it if it arrives.
+    # Older releases and server-only local builds may omit the OLED app.
     if [ -f "{{oled_dst}}" ]; then
       cp "{{oled_dst}}" "$p/kvm_system"
       echo "   + OLED app (kvm_system): joining-mesh name on screen"

@@ -6,8 +6,9 @@ FROM --platform=linux/amd64 ubuntu:24.04 AS base_apt
 
 # RUN echo 'Acquire::http::Proxy "http://cache.lan:3142";' > /etc/apt/apt.conf.d/00cacher
 RUN userdel -r ubuntu
-RUN apt update \
-    && apt install wget git cmake build-essential python3 python3-venv python3-pip autoconf automake libtool gosu -y
+RUN sed -i 's/security.ubuntu.com/archive.ubuntu.com/' /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-get -o Acquire::Retries=3 update \
+    && apt-get -o Acquire::Retries=3 install -y wget git cmake build-essential python3 python3-venv python3-pip autoconf automake libtool gosu
 
 ARG DOCKER_USER=build
 RUN useradd -m "$DOCKER_USER"
@@ -43,19 +44,26 @@ RUN cd /tmp/go_cache \
 
 FROM base_apt AS sdk
 
-RUN cd ~ \
-    && git clone https://github.com/Sipeed/MaixCDK \
-    && cd MaixCDK \
+ARG MAIXCDK_REV=2bfcbdb27c5ab87e35111b2f28bdd72f641bdc2e
+RUN git init ~/MaixCDK \
+    && cd ~/MaixCDK \
+    && git fetch --depth 1 https://github.com/Sipeed/MaixCDK "$MAIXCDK_REV" \
+    && git checkout --detach FETCH_HEAD \
     && python3 -m venv . \
     && . ./bin/activate \
     && pip install -U -r requirements.txt 
 
 COPY --chown=$DOCKER_USER . /home/$DOCKER_USER/NanoKVM
 
-RUN cd ~/MaixCDK \
+RUN export PYTHONUNBUFFERED=1 \
+    && cd ~/MaixCDK \
     && . ./bin/activate \
     && cd ~/NanoKVM/support/sg2002 \
     && ./build kvm_system
+
+FROM scratch AS oled
+ARG DOCKER_USER=build
+COPY --from=sdk --chmod=0755 /home/$DOCKER_USER/NanoKVM/support/sg2002/kvm_system/dist/kvm_system_release/kvm_system /kvm_system
 
 # ── Lean server builder: Go + host-tools only (NO MaixCDK). ───────────────────
 # Building NanoKVM-Server needs only Go, the riscv64 cross toolchain, and the

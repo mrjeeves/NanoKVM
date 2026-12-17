@@ -126,7 +126,7 @@ func read(t *testing.T, path string) string {
 	return string(b)
 }
 
-func TestInstallBundleReplacesServerAndWeb(t *testing.T) {
+func TestInstallBundleReplacesServerWebAndOLED(t *testing.T) {
 	root := t.TempDir()
 	appDir := filepath.Join(root, "kvmapp")
 
@@ -142,7 +142,17 @@ func TestInstallBundleReplacesServerAndWeb(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	oled := filepath.Join(appDir, "kvm_system", "kvm_system")
+	if err := os.MkdirAll(filepath.Dir(oled), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oled, []byte("old-oled"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	bundle := makeBundle(t, root, "new-server", "new-web")
+	if err := os.WriteFile(filepath.Join(bundle, "kvm_system"), []byte("new-oled"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	changed, err := installBundle(bundle, appDir)
 	if err != nil {
 		t.Fatalf("installBundle: %v", err)
@@ -153,6 +163,16 @@ func TestInstallBundleReplacesServerAndWeb(t *testing.T) {
 
 	if got := read(t, filepath.Join(appDir, "server", "NanoKVM-Server")); got != "new-server" {
 		t.Errorf("server = %q, want new-server", got)
+	}
+	if got := read(t, oled); got != "new-oled" {
+		t.Errorf("OLED app = %q, want new-oled", got)
+	}
+	info, err := os.Stat(oled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o755 {
+		t.Errorf("OLED app mode = %o, want 755", info.Mode().Perm())
 	}
 	if got := read(t, filepath.Join(appDir, "server", "web", "index.html")); got != "new-web" {
 		t.Errorf("web/index.html = %q, want new-web", got)

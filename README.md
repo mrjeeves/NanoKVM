@@ -30,6 +30,8 @@ Details in [docs/MESH.md](docs/MESH.md) · companion app: [allmystuff.works](htt
 
 ### Fewer password prompts on deploy
 
+`just install <ip>` downloads and deploys the published build, including the OLED app when supplied by the release. Use `just deploy <ip>` to deploy artifacts you've already fetched or built.
+
 `just deploy <ip>` sends everything in one bundle (a single `scp` + a single `ssh`), so it asks for the device password twice rather than a dozen times. To collapse that to **once** — shared across `deploy`, `reboot`, and `verify` — reuse a single SSH connection. Either:
 
 - **SSH connection multiplexing** (no device changes). Add to `~/.ssh/config`:
