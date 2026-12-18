@@ -50,12 +50,25 @@ const SiteChunkBytes = 40 * 1024
 
 // ---- InventorySummary -------------------------------------------------------
 
+// StorageSummary mirrors the capacity hints in AMS presence. A KVM does
+// not offer its appliance storage for Fleetfiles placement.
+type StorageSummary struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	TotalBytes     uint64 `json:"total_bytes"`
+	AvailableBytes uint64 `json:"available_bytes"`
+	Removable      bool   `json:"removable"`
+	Kind           string `json:"kind"`
+}
+
 // InventorySummary is a thumbnail of a node's hardware for the graph node card.
 type InventorySummary struct {
-	OS          string `json:"os"`
-	CPU         string `json:"cpu"`
-	RAMBytes    uint64 `json:"ram_bytes"`
-	DeviceCount uint32 `json:"device_count"`
+	OS          string           `json:"os"`
+	CPU         string           `json:"cpu"`
+	RAMBytes    uint64           `json:"ram_bytes"`
+	DeviceCount uint32           `json:"device_count"`
+	Product     string           `json:"product,omitempty"`
+	Storage     []StorageSummary `json:"storage,omitzero"`
 }
 
 // ---- SiteAdvert -------------------------------------------------------------

@@ -6,7 +6,9 @@
         "cpu": "SG2002 (T-Head C906)",
         "device_count": 2,
         "os": "linux",
-        "ram_bytes": 268435456
+        "product": "NanoKVM",
+        "ram_bytes": 268435456,
+        "storage": []
       }
     },
     "tags": [

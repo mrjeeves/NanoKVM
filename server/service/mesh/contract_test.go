@@ -65,6 +65,29 @@ func TestContractRoundTripPresence(t *testing.T) {
 	roundTrip[InventorySummary](t, "inventory_summary")
 }
 
+func TestApplianceInventory(t *testing.T) {
+	summary := gatherDeviceInfo().summary
+	if summary.Product != "NanoKVM" {
+		t.Fatalf("product = %q", summary.Product)
+	}
+	// AMS expects a list (never null). An older peer may omit both fields.
+	encoded, err := json.Marshal(summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil || string(fields["storage"]) != "[]" {
+		t.Fatalf("invalid storage in %s", encoded)
+	}
+	var legacy InventorySummary
+	if err := json.Unmarshal([]byte(`{"os":"linux","ram_bytes":512}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.OS != "linux" || legacy.RAMBytes != 512 || legacy.Product != "" || legacy.Storage != nil {
+		t.Fatalf("unexpected legacy summary: %+v", legacy)
+	}
+}
+
 func TestContractRoundTripSiteFrames(t *testing.T) {
 	roundTrip[SiteFrame](t, "site_frame_open")
 	roundTrip[SiteFrame](t, "site_frame_data")
