@@ -42,6 +42,8 @@ func gatherDeviceInfo() deviceInfo {
 		hostname: readHostname(),
 		summary: InventorySummary{
 			OS:          "linux",
+			Product:     "NanoKVM",
+			Storage:     []StorageSummary{},
 			CPU:         readCPUModel(),
 			RAMBytes:    readTotalRAMBytes(),
 			DeviceCount: 1, // the KVM appliance itself
