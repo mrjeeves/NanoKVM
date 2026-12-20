@@ -530,15 +530,17 @@ func (s *Socket) RosterApprove(network, deviceID, label string) error {
 	return err
 }
 
-// PeerSummary is the subset of a peers_list entry we use. Status is the
-// daemon's PeerStatus, snake_case on the wire; "active" is the only value that
-// means application frames actually flow — a peer can sit authenticated at
-// "pending_approval" indefinitely with every frame dropped at the admission
-// gate.
+// PeerSummary is the subset of a peers_list entry we use.
 type PeerSummary struct {
 	DeviceID string `json:"device_id"`
 	Status   string `json:"status"`
 	Label    string `json:"label"`
+}
+
+// A shelved link is still authenticated and admitted by MyOwnMesh.
+// Pending approval and reconnecting peers cannot carry application traffic.
+func (p PeerSummary) connected() bool {
+	return p.Status == "active" || p.Status == "shelved"
 }
 
 // PeersList returns the daemon's live peer view for a network.
@@ -582,6 +584,20 @@ func (s *Socket) ConfigShow() (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
+	var data struct {
+		Config   json.RawMessage `json:"config"`
+		Networks json.RawMessage `json:"networks"`
+	}
+	if err := json.Unmarshal(resp.Data, &data); err != nil {
+		return nil, err
+	}
+	if len(data.Config) != 0 && string(data.Config) != "null" {
+		return data.Config, nil
+	}
+	if len(data.Networks) == 0 {
+		return nil, fmt.Errorf("config_show: missing config")
+	}
+	// Older daemons may return the config directly.
 	return resp.Data, nil
 }
 

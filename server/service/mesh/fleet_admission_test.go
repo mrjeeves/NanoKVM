@@ -101,6 +101,7 @@ func TestFleetMeshCarryingUsNeedsAnActivePeer(t *testing.T) {
 		{"authenticated but unapproved", `[{"device_id":"o","status":"pending_approval"}]`, false},
 		{"reconnecting", `[{"device_id":"o","status":"reconnecting"}]`, false},
 		{"active", `[{"device_id":"o","status":"active"}]`, true},
+		{"shelved", `[{"device_id":"o","status":"shelved"}]`, true},
 		{"one of several active",
 			`[{"device_id":"a","status":"pending_approval"},{"device_id":"b","status":"active"}]`, true},
 	} {

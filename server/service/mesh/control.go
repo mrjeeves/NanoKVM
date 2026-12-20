@@ -215,8 +215,7 @@ func (b *Bridge) handleOwnership(network, from string, oc *OwnershipControl) {
 			// must not block inbound frames. refreshFleetRoster + the
 			// deferred joining-mesh leave chain off the same goroutine.
 			go func() {
-				fleetNet := DeriveFleetNetworkID(oc.Key)
-				b.joinFleetNetwork(fleetNet, oc.Name, oc.Venue)
+				b.joinFleetNetwork()
 				b.refreshFleetRoster()
 				// Adopted into a fleet: the auto-approve joining mesh has done
 				// its job. Leave it once the fleet mesh is really carrying us

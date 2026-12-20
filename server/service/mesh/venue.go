@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"encoding/json"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -136,4 +137,55 @@ func venueServerKey(s iceservers.Server) string {
 	copy(urls, s.URLs)
 	sort.Strings(urls)
 	return strings.Join(urls, ",") + "|" + s.Username + "|" + s.Credential
+}
+
+// applyFleetTransport mirrors AMS fleet_venue_json. Never import the owner's
+// local identity, topology or admission policy along with the transport.
+func applyFleetTransport(cfg map[string]interface{}, venue string) bool {
+	var transport map[string]interface{}
+	if venue == "" || json.Unmarshal([]byte(venue), &transport) != nil {
+		return false
+	}
+	changed := false
+	for _, k := range []string{"signaling", "stun_servers", "turn_servers"} {
+		if v, ok := transport[k]; ok && v != nil && !reflect.DeepEqual(cfg[k], v) {
+			cfg[k] = v
+			changed = true
+		}
+	}
+	return changed
+}
+
+// MyOwnMesh restores networks before the bridge connects. Update that exact
+// config in place, and leave live sessions alone on repeated key handoffs.
+func (b *Bridge) refreshFleetVenue(n NetworkSummary, venue string) {
+	b.mu.Lock()
+	ctl := b.ctl
+	b.mu.Unlock()
+	if ctl == nil || n.ConfigID == "" {
+		return
+	}
+	raw, err := ctl.ConfigShow()
+	if err != nil {
+		log.Warnf("mesh: read fleet venue: %s", err)
+		return
+	}
+	var current struct {
+		Networks []map[string]interface{} `json:"networks"`
+	}
+	if err := json.Unmarshal(raw, &current); err != nil {
+		log.Warnf("mesh: read network configs: %s", err)
+		return
+	}
+	for _, cfg := range current.Networks {
+		if cfg["id"] != n.ConfigID || cfg["network_id"] != n.NetworkID {
+			continue
+		}
+		if applyFleetTransport(cfg, venue) {
+			if err := ctl.NetworkUpdate(cfg); err != nil {
+				log.Warnf("mesh: update fleet venue: %s", err)
+			}
+		}
+		return
+	}
 }
