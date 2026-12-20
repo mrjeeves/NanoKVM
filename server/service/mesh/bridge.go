@@ -60,6 +60,8 @@ const reconnectDelay = 5 * time.Second
 // connections, the persisted state, and the site-tunnel host, and drives the
 // presence loop + control handling.
 type Bridge struct {
+	fleetJoinMu sync.Mutex // serialize startup and owner venue changes
+
 	conf   *config.Config
 	engine *gin.Engine
 	mesh   config.Mesh
@@ -487,7 +489,7 @@ func (b *Bridge) preRosterOwner(networkID string) {
 }
 
 // fleetMeshCarryingUs reports whether the fleet network has at least one peer
-// the daemon calls ACTIVE — a link that really passes application frames.
+// that can carry application frames, including an approved standby link.
 //
 // The roster used to stand in for this, and it can't any more: preRosterOwner
 // makes the roster non-empty the moment we join, so counting entries would
@@ -509,16 +511,12 @@ func (b *Bridge) fleetMeshCarryingUs() bool {
 		return false
 	}
 	for _, p := range peers {
-		if p.Status == peerStatusActive {
+		if p.connected() {
 			return true
 		}
 	}
 	return false
 }
-
-// peerStatusActive is the daemon's PeerStatus::Active on the wire — both sides
-// approved, application frames flow. Every other status means they don't.
-const peerStatusActive = "active"
 
 // socketPath resolves the daemon control socket path. We use mesh.Socket (on
 // tmpfs by default) because the daemon's natural default, $Home/daemon.sock, is
@@ -807,10 +805,8 @@ func (b *Bridge) ensureMemberships() error {
 	}
 
 	// (Re)join + plane-subscribe the fleet network if we already hold a key.
-	if key := b.state.FleetKey(); key != "" {
-		fleetNet := DeriveFleetNetworkID(key)
-		venue := b.fleetVenue()
-		b.joinFleetNetwork(fleetNet, b.state.FleetName(), venue)
+	if b.state.FleetKey() != "" {
+		b.joinFleetNetwork()
 		b.refreshFleetRoster()
 	}
 	return nil
@@ -1142,25 +1138,6 @@ func (b *Bridge) leaveJoiningMeshAfterAdoption() {
 //     it mirrors AllMyStuff's open-venue vs closed-fleet split, but it is
 //     not the admission mechanism.
 func (b *Bridge) networkConfig(id, networkID, label string, relays []string, venue *string, kind string, autoApprove bool) map[string]interface{} {
-	if venue != nil && *venue != "" {
-		// The owner handed down a full transport config; use it verbatim but
-		// pin our local id/network_id/label and governance so it lands correctly.
-		var v map[string]interface{}
-		if err := json.Unmarshal([]byte(*venue), &v); err == nil && v != nil {
-			v["id"] = id
-			v["network_id"] = networkID
-			if label != "" {
-				v["label"] = label
-			}
-			v["auto_approve"] = autoApprove
-			if kind != "" {
-				v["kind"] = kind
-			}
-			return v
-		}
-		log.Warnf("mesh: fleet venue not valid JSON; falling back to defaults")
-	}
-
 	cfg := map[string]interface{}{
 		"id":           id,
 		"network_id":   networkID,
@@ -1174,6 +1151,9 @@ func (b *Bridge) networkConfig(id, networkID, label string, relays []string, ven
 		cfg["signaling"] = map[string]interface{}{
 			"servers": relays,
 		}
+	}
+	if venue != nil {
+		applyFleetTransport(cfg, *venue)
 	}
 	return cfg
 }
@@ -1257,7 +1237,15 @@ func (b *Bridge) retireClaimCodeMesh() {
 
 // joinFleetNetwork joins the fleet's closed network (derived from the fleet key)
 // if not already joined, then subscribes the planes on it. Best-effort.
-func (b *Bridge) joinFleetNetwork(networkID, name string, venue *string) {
+func (b *Bridge) joinFleetNetwork() {
+	// Read after locking so late goroutines cannot restore an older venue.
+	b.fleetJoinMu.Lock()
+	defer b.fleetJoinMu.Unlock()
+	fleet := b.state.snapshot()
+	if fleet.FleetKey == "" {
+		return
+	}
+	networkID := DeriveFleetNetworkID(fleet.FleetKey)
 	// However this returns (joined now, already joined, or planes dark), refresh
 	// the venue ICE union so the fleet's STUN/TURN reach the web UI — this path
 	// also runs on the mid-session fleet-key handoff, which bypasses connect's
@@ -1271,6 +1259,9 @@ func (b *Bridge) joinFleetNetwork(networkID, name string, venue *string) {
 	joined := false
 	for _, n := range nets {
 		if n.NetworkID == networkID {
+			if fleet.FleetVenue != "" {
+				b.refreshFleetVenue(n, fleet.FleetVenue)
+			}
 			joined = true
 			break
 		}
@@ -1278,7 +1269,7 @@ func (b *Bridge) joinFleetNetwork(networkID, name string, venue *string) {
 	if !joined {
 		// A fleet is a CLOSED network: membership is gated by the owner's signed
 		// authority chain, not auto-approved.
-		cfg := b.networkConfig(networkID, networkID, name, nil, venue, "closed", false)
+		cfg := b.networkConfig(networkID, networkID, fleet.FleetName, nil, &fleet.FleetVenue, "closed", false)
 		// Via the nil-ctl-guarded helper — a concurrent teardown may have
 		// nilled b.ctl, and a bare b.ctl read here would race it.
 		if err := b.networkAdd(cfg); err != nil {
@@ -1306,16 +1297,6 @@ func (b *Bridge) joinFleetNetwork(networkID, name string, venue *string) {
 	}
 	log.Errorf("mesh: fleet planes DARK on %s until reconnect — owner's fleet won't see this KVM: %s",
 		networkID, err)
-}
-
-// fleetVenue returns the persisted fleet venue (transport config string) if any.
-func (b *Bridge) fleetVenue() *string {
-	snap := b.state.snapshot()
-	if snap.FleetVenue == "" {
-		return nil
-	}
-	v := snap.FleetVenue
-	return &v
 }
 
 // ctlNetworksList is a thin guard so a nil ctl (defensive) doesn't panic.

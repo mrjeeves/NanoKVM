@@ -220,7 +220,7 @@ func (b *Bridge) publishHostPowerChange() {
 			if managedRoom(network) && !b.managerActive(network, peer.DeviceID) {
 				continue
 			}
-			if peer.Status != peerStatusActive || sent[key] || !b.senderMayControl(peer.DeviceID) {
+			if !peer.connected() || sent[key] || !b.senderMayControl(peer.DeviceID) {
 				continue
 			}
 			if err := ctl.ChannelSendTo(network, ChannelPresence, peer.DeviceID, json.RawMessage(payload)); err == nil {

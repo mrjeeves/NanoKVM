@@ -116,3 +116,54 @@ func TestParseVenueICEServers_Garbage(t *testing.T) {
 		t.Errorf("garbage config should parse to nil, got %+v", got)
 	}
 }
+
+func TestFleetVenueUpdateAfterRestore(t *testing.T) {
+	f := startFakeDaemon(t)
+	b := connectedBridge(t, f)
+	key := "fleet-test"
+	netID := DeriveFleetNetworkID(key)
+	venue := `{"id":"other","kind":"open","auto_approve":true,"signaling":{"servers":["wss://a.example","wss://b.example"]},"stun_servers":[],"turn_servers":[]}`
+	b.state.AdoptFleetKey(key, "Owner", &venue)
+	f.respondWith("networks_list", `{"ok":true,"data":{"networks":[{"config_id":"local","network_id":"`+netID+`"}]}}`)
+	config := `{"networks":[{"id":"other","network_id":"other"},{"id":"local","network_id":"` + netID + `","label":"Local label","kind":"closed","auto_approve":false,"signaling":{"servers":["wss://a.example"]}}]}`
+	f.respondWith("config_show", `{"ok":true,"data":{"config":`+config+`}}`)
+	b.joinFleetNetwork()
+	updates := f.requests("network_update")
+	if len(updates) != 1 || len(f.requests("network_add")) != 0 {
+		t.Fatalf("expected just one update of the restored fleet, got %v", updates)
+	}
+	cfg := updates[0]["config"].(map[string]interface{})
+	if cfg["id"] != "local" || cfg["network_id"] != netID || cfg["label"] != "Local label" || cfg["kind"] != "closed" || cfg["auto_approve"] != false {
+		t.Fatalf("owner transport changed local identity or policy: %v", cfg)
+	}
+	servers := cfg["signaling"].(map[string]interface{})["servers"].([]interface{})
+	if len(servers) != 2 || servers[1] != "wss://b.example" || cfg["turn_servers"] == nil || cfg["stun_servers"] == nil {
+		t.Fatalf("incomplete transport update: %v", cfg)
+	}
+	updated, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.respondWith("config_show", `{"ok":true,"data":{"config":{"networks":[`+string(updated)+`]}}}`)
+	b.joinFleetNetwork()
+	if len(f.requests("network_update")) != 1 {
+		t.Fatal("repeated handoff rewrote the live fleet")
+	}
+}
+
+func TestConfigShowVenueICE(t *testing.T) {
+	f := startFakeDaemon(t)
+	b := connectedBridge(t, f)
+	for _, data := range []string{sampleMeshConfig, `{"config":` + sampleMeshConfig + `}`} {
+		var compact json.RawMessage = []byte(data)
+		line, err := json.Marshal(map[string]interface{}{"ok": true, "data": compact})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.respondWith("config_show", string(line))
+		raw, err := b.ctl.ConfigShow()
+		if err != nil || len(parseVenueICEServers(raw, "swift-tesla-abcde")) != 3 {
+			t.Fatalf("missing ICE servers from config_show: %v", err)
+		}
+	}
+}

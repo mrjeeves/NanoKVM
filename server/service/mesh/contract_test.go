@@ -15,8 +15,8 @@ import (
 // drifts from the Rust source, these fail — instead of the drift silently making
 // real peers drop the KVM (a JSON parse error they never surface).
 //
-// Keep testdata/contract/ in sync with AllMyStuff/contract-fixtures/ whenever the
-// protocol changes.
+// After updating .allmystuff-rev, run bash scripts/check-ams-contract.sh
+// with a checkout of that tag to compare against freshly generated fixtures.
 
 func readFixture(t *testing.T, name string) []byte {
 	t.Helper()
